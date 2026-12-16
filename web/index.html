@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="測速提醒">
+<meta name="theme-color" content="#0b0f14">
+<title>測速照相提醒</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section id="start" class="screen">
+  <h1>測速照相提醒</h1>
+  <p class="lead">資料來源：警政署「測速執法設置點」，每天自動更新</p>
+  <ul class="notes">
+    <li>出發前按「開始」，行車中請勿操作手機。</li>
+    <li>手機用藍牙連車上音響，提示音會從車上喇叭出來，<b>音樂不會中斷</b>。</li>
+    <li>這個畫面要一直開著、在最前面；切到別的 App 或鎖螢幕就不會提醒。</li>
+    <li>沒聲音時，檢查 iPhone 側邊的靜音鍵。</li>
+  </ul>
+  <p id="dataLine" class="muted">讀取測速資料中…</p>
+  <button id="btnStart" class="big">開始</button>
+  <button id="btnSettings0" class="link">設定</button>
+</section>
+
+<section id="main" class="screen hidden">
+  <div id="banner" class="banner hidden"></div>
+  <div class="speedBox">
+    <div id="speed">--</div>
+    <div class="unit">km/h</div>
+    <div id="gps" class="muted">等待 GPS…</div>
+  </div>
+  <div id="card" class="card idle">
+    <div id="sign" class="sign hidden"><span id="limit">--</span></div>
+    <div class="cardText">
+      <div id="camTitle">前方沒有測速照相</div>
+      <div id="camDist" class="dist"></div>
+      <div id="camAddr" class="muted small"></div>
+    </div>
+  </div>
+  <div class="bar">
+    <span id="dataInfo" class="muted small"></span>
+    <button id="btnSettings">設定</button>
+    <button id="btnStop">停止</button>
+  </div>
+</section>
+
+<div id="settings" class="overlay hidden">
+  <div class="panel">
+    <h2>設定</h2>
+    <label class="row">提示方式
+      <select id="optSound">
+        <option value="chime">提示音（音樂照放，不中斷）</option>
+        <option value="voice">語音（音樂會暫時變小聲）</option>
+      </select>
+    </label>
+    <label class="row">沒超速時
+      <select id="optUnder">
+        <option value="soft">輕輕叮一聲</option>
+        <option value="silent">不出聲，只有超速才響</option>
+      </select>
+    </label>
+    <label class="row">超速判定
+      <select id="optMargin">
+        <option value="0">超過速限就提醒</option>
+        <option value="5">超過速限 5 km/h</option>
+        <option value="10">超過速限 10 km/h</option>
+      </select>
+    </label>
+    <label class="row">只提醒同方向的照相機
+      <input type="checkbox" id="optDir">
+    </label>
+    <label class="row">提示音量
+      <input type="range" id="optVol" min="0.1" max="1" step="0.1">
+    </label>
+    <div class="row buttons">
+      <button id="testNotice">試聽：前方測速</button>
+      <button id="testOver">試聽：超速</button>
+    </div>
+    <h3>最近提醒過的點</h3>
+    <p class="muted small">停車後再看：不準的點按「不準」，以後就不會再提醒。</p>
+    <ul id="history" class="list"></ul>
+    <p class="small"><span id="mutedCount">0</span> 個點已標為不準 <button id="btnUnmute" class="link">全部恢復</button></p>
+    <p id="dataDetail" class="muted small"></p>
+    <button id="btnClose" class="big">關閉</button>
+  </div>
+</div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
