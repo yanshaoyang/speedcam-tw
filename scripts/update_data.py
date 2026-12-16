@@ -112,7 +112,7 @@ def parse_heading(text):
         heads.add(DIRS[m.group(2)])
     if not heads:
         # 只認開頭或「往/向/朝」後面的方向字，避免「往台北方向」被當成往北
-        for m in re.finditer("(?:^|(?<=[往向朝]))" + _D + "(?:向|行|下|上|側)?(?=$|[、,，/方線車])", t):
+        for m in re.finditer("(?:^|(?<=[往向朝]))" + _D + "(?:向|行|下|上|側)?(?=$|[、,，/方線車(（])", t):
             heads.add(DIRS[m.group(1)])
         if not heads and ("北上" in t) != ("南下" in t):
             heads.add(0 if "北上" in t else 180)  # 國道常見寫法
@@ -147,14 +147,17 @@ def convert(rows):
             bad += 1
             continue
         raw_dir = pick(r, "dir")
-        head = parse_heading(raw_dir)
-        lim = parse_limit(pick(r, "limit"))
         addr = (pick(r, "city") + pick(r, "region") + " " + pick(r, "addr")).strip()
-        key = (round(lat, 5), round(lon, 5), head)
-        if key in seen:
-            continue
-        seen.add(key)
-        cams.append([round(lat, 6), round(lon, 6), lim, -1 if head is None else head, addr, raw_dir])
+        # 「南向60北向70」：同一點兩個方向速限不同，拆成兩筆
+        split = [(DIRS[d], int(v)) for d, v in re.findall(_D + r"向(\d{2,3})", re.sub(r"\s", "", raw_dir))]
+        if len(split) < 2:
+            split = [(parse_heading(raw_dir), parse_limit(pick(r, "limit")))]
+        for head, lim in split:
+            key = (round(lat, 5), round(lon, 5), head)
+            if key in seen:
+                continue
+            seen.add(key)
+            cams.append([round(lat, 6), round(lon, 6), lim, -1 if head is None else head, addr, raw_dir])
     cams.sort(key=lambda c: (c[0], c[1]))
     return cams, bad
 

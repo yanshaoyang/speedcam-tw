@@ -13,7 +13,8 @@ class T(unittest.TestCase):
     def test_heading(self):
         cases = {"南向北": 0, "北向南": 180, "東向西": 270, "西往東": 90, "東南向西北": 315,
                  "北上": 0, "國道1號南下": 180, "往北": 0, "雙向": None, "往台北方向": None,
-                 "南向北、北向南": None, "": None, "東行": 90}
+                 "南向北、北向南": None, "": None, "東行": 90, "北向(區間測速)": 0, "西向（區間測速）": 270,
+                 "南向": 180, "介壽路往北": 0, "南北雙向(區間測速)": None, "往大溪方向": None}
         for t, want in cases.items():
             self.assertEqual(u.parse_heading(t), want, t)
 
@@ -32,6 +33,11 @@ class T(unittest.TestCase):
             self.assertEqual((taichung[0], taichung[1], taichung[2], taichung[3]), (24.16, 120.64, 70, 180))
             both = [c for c in cams if "板橋" in c[4]][0]
             self.assertEqual(both[3], -1)
+
+    def test_split_limits(self):
+        rows = [{"CityName": "桃園市", "Address": "x", "Longitude": "121.2", "Latitude": "24.9", "direct": "南向60北向70", "limit": "60"}]
+        cams, _ = u.convert(rows)
+        self.assertEqual(sorted((c[3], c[2]) for c in cams), [(0, 70), (180, 60)])
 
     def test_json_records(self):
         text = '{"result":{"records":[{"CityName":"臺北市","RegionName":"","Address":"x","Longitude":"121.5","Latitude":"25.0","direct":"南向北","limit":"60"}]}}'
