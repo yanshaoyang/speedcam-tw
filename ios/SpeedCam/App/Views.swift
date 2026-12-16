@@ -1,0 +1,239 @@
+import SwiftUI
+import UIKit
+
+@main
+struct SpeedCamApp: App {
+    @StateObject private var settings: AppSettings
+    @StateObject private var store: CameraStore
+    @StateObject private var driver: Driver
+
+    init() {
+        let s = AppSettings(), st = CameraStore()
+        _settings = StateObject(wrappedValue: s)
+        _store = StateObject(wrappedValue: st)
+        _driver = StateObject(wrappedValue: Driver(store: st, settings: s))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(settings)
+                .environmentObject(store)
+                .environmentObject(driver)
+        }
+    }
+}
+
+private let bg = Color(red: 0.04, green: 0.06, blue: 0.08)
+private let cardBg = Color(red: 0.09, green: 0.13, blue: 0.16)
+private let warnColor = Color(red: 0.95, green: 0.70, blue: 0.24)
+private let overColor = Color(red: 0.90, green: 0.22, blue: 0.23)
+
+struct ContentView: View {
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var store: CameraStore
+    @EnvironmentObject var driver: Driver
+    @Environment(\.scenePhase) private var phase
+    @State private var showSettings = false
+
+    var body: some View {
+        ZStack {
+            bg.ignoresSafeArea()
+            VStack(spacing: 18) {
+                if let msg = banner {
+                    Text(msg).font(.subheadline).foregroundColor(warnColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12).background(Color(red: 0.23, green: 0.16, blue: 0.03)).cornerRadius(12)
+                }
+                if driver.running { runningView } else { startView }
+                Spacer(minLength: 0)
+                HStack {
+                    Text(dataInfo).font(.footnote).foregroundColor(.gray)
+                    Spacer()
+                    Button("設定") { showSettings = true }.buttonStyle(.bordered)
+                    if driver.running { Button("停止") { driver.stop() }.buttonStyle(.bordered) }
+                }
+            }
+            .padding()
+        }
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) {
+            SettingsView().environmentObject(settings).environmentObject(store).environmentObject(driver)
+        }
+        .onAppear { store.refreshIfStale() }
+        .onChange(of: phase) { p in if p == .active { store.refreshIfStale() } }
+        .onChange(of: driver.running) { _ in updateIdle() }
+        .onChange(of: settings.keepScreenOn) { _ in updateIdle() }
+    }
+
+    private func updateIdle() {
+        UIApplication.shared.isIdleTimerDisabled = driver.running && settings.keepScreenOn
+    }
+
+    private var banner: String? {
+        if driver.authDenied { return "沒有定位權限：到 iPhone「設定 → 測速提醒 → 位置」改成「使用 App 期間」。" }
+        if store.cameras.isEmpty { return "還沒有測速資料，請連上網路後到「設定」按「立即更新」。" }
+        return store.lastError
+    }
+
+    private var dataInfo: String {
+        store.cameras.isEmpty ? "無資料" : "\(store.cameras.count) 處 · 資料 \(String(store.changed.prefix(10)))"
+    }
+
+    private var startView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("測速照相提醒").font(.largeTitle.bold())
+            Text("資料來源：警政署「測速執法設置點」，每天自動更新").foregroundColor(.gray)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("• 出發前按「開始」，行車中請勿操作手機。")
+                Text("• 開始後可以鎖螢幕、切到導航或音樂，會在背景繼續提醒（螢幕上方會出現藍色定位標示）。")
+                Text("• 手機用藍牙連車上音響，提醒會從車上喇叭出來，音樂不會中斷。")
+                Text("• 背景 GPS 比較耗電，開車時建議接充電線。")
+            }
+            .font(.callout)
+            Button { driver.start() } label: {
+                Text("開始").font(.title.bold()).frame(maxWidth: .infinity).padding(.vertical, 14)
+            }
+            .buttonStyle(.borderedProminent).tint(.green)
+            .padding(.top, 8)
+        }
+    }
+
+    private var runningView: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 2) {
+                Text(driver.accuracy < 0 ? "--" : "\(Int(driver.kmh.rounded()))")
+                    .font(.system(size: 120, weight: .heavy, design: .rounded)).monospacedDigit()
+                    .foregroundColor(driver.display?.over == true ? overColor : .white)
+                Text("km/h").font(.title3).foregroundColor(.gray)
+                Text(gpsText).font(.footnote).foregroundColor(.gray)
+            }
+            cameraCard
+        }
+    }
+
+    private var gpsText: String {
+        if driver.accuracy < 0 { return "等待 GPS…" }
+        let a = Int(driver.accuracy.rounded())
+        return driver.accuracy > 50 ? "GPS 訊號弱（±\(a) 公尺）" : "GPS ±\(a) 公尺"
+    }
+
+    private var cameraCard: some View {
+        HStack(spacing: 18) {
+            if let d = driver.display {
+                ZStack {
+                    Circle().fill(Color.white)
+                    Circle().stroke(overColor, lineWidth: 11)
+                    Text(d.camera.limit > 0 ? "\(d.camera.limit)" : "?").font(.system(size: 36, weight: .heavy)).foregroundColor(.black)
+                }
+                .frame(width: 96, height: 96)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(d.over ? "超速！請減速" : "前方測速照相").font(.title2.bold())
+                    Text("\(Int((d.distance / 10).rounded()) * 10) 公尺").font(.system(size: 40, weight: .heavy)).monospacedDigit()
+                    Text(d.camera.address + (d.camera.rawDirection.isEmpty ? "" : "（\(d.camera.rawDirection)）"))
+                        .font(.footnote).foregroundColor(.gray).lineLimit(2)
+                }
+            } else {
+                Text(store.cameras.isEmpty ? "沒有測速資料" : (driver.kmh < 8 ? "停車或低速中，暫不判斷" : "前方沒有測速照相"))
+                    .font(.title3).foregroundColor(.gray)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(minHeight: 150)
+        .background(driver.display?.over == true ? Color(red: 0.29, green: 0.05, blue: 0.06) : cardBg)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(cardStroke, lineWidth: driver.display == nil ? 0 : 3))
+        .cornerRadius(20)
+    }
+
+    private var cardStroke: Color { driver.display?.over == true ? overColor : warnColor }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var store: CameraStore
+    @EnvironmentObject var driver: Driver
+    @Environment(\.dismiss) private var dismiss
+
+    private let timeFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("聲音") {
+                    Picker("提示方式", selection: $settings.voice) {
+                        Text("提示音").tag(false)
+                        Text("語音").tag(true)
+                    }
+                    Picker("沒超速時", selection: $settings.softUnder) {
+                        Text("輕輕提醒（音樂照放）").tag(true)
+                        Text("不出聲").tag(false)
+                    }
+                    Toggle("超速警告時，音樂暫時變小聲", isOn: $settings.duckOnOver)
+                    VStack(alignment: .leading) {
+                        Text("提示音量")
+                        Slider(value: $settings.volume, in: 0.1...1)
+                    }
+                    HStack {
+                        Button("試聽：前方測速") { driver.test(.notice) }.buttonStyle(.bordered)
+                        Spacer()
+                        Button("試聽：超速") { driver.test(.over) }.buttonStyle(.bordered)
+                    }
+                }
+                Section("判斷") {
+                    Picker("超速判定", selection: $settings.margin) {
+                        Text("超過速限就警告").tag(0)
+                        Text("超過速限 5").tag(5)
+                        Text("超過速限 10").tag(10)
+                    }
+                    Toggle("只提醒同方向的照相機", isOn: $settings.dirFilter)
+                    Toggle("開始後螢幕保持亮著", isOn: $settings.keepScreenOn)
+                }
+                Section {
+                    if driver.history.isEmpty {
+                        Text("這次開車還沒有提醒").foregroundColor(.gray)
+                    }
+                    ForEach(driver.history) { h in
+                        HStack {
+                            Text("\(timeFmt.string(from: h.time)) \(h.camera.address)（速限 \(h.camera.limit > 0 ? String(h.camera.limit) : "?")）")
+                                .font(.footnote)
+                            Spacer()
+                            if settings.muted.contains(h.camera.id) {
+                                Text("已標記").font(.footnote).foregroundColor(.gray)
+                            } else {
+                                Button("不準") { driver.mute(h.camera) }.buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("已標為不準：\(settings.muted.count) 個點")
+                        Spacer()
+                        Button("全部恢復") { settings.muted = [] }.disabled(settings.muted.isEmpty)
+                    }
+                } header: {
+                    Text("最近提醒過的點")
+                } footer: {
+                    Text("停車後再看：不準的點按「不準」，以後就不會再提醒。")
+                }
+                Section("測速資料") {
+                    Text("共 \(store.cameras.count) 處")
+                    Text("官方資料變動：\(store.changed.isEmpty ? "—" : store.changed)")
+                    Text("最近檢查：\(store.checked.isEmpty ? "—" : store.checked)")
+                    if let e = store.lastError { Text(e).foregroundColor(warnColor) }
+                    Button(store.updating ? "更新中…" : "立即更新") { store.refresh() }.disabled(store.updating)
+                }
+                Section("版本") {
+                    Text(versionText).foregroundColor(.gray)
+                }
+            }
+            .navigationTitle("設定")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var versionText: String {
+        let i = Bundle.main.infoDictionary
+        return "\(i?["CFBundleShortVersionString"] as? String ?? "?")（\(i?["CFBundleVersion"] as? String ?? "?")）"
+    }
+}

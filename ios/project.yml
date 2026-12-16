@@ -1,0 +1,38 @@
+# XcodeGen 專案定義：GitHub 的 Mac 雲端主機用這個產生 Xcode 專案再編譯
+name: SpeedCam
+options:
+  bundleIdPrefix: io.github.yanshaoyang
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  SpeedCam:
+    type: application
+    platform: iOS
+    sources: [SpeedCam]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.yanshaoyang.speedcam
+        PRODUCT_NAME: SpeedCam
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+    info:
+      path: SpeedCam/Info.plist
+      properties:
+        CFBundleDisplayName: 測速提醒
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: zh-Hant
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [location, audio]
+        NSLocationWhenInUseUsageDescription: 開車時依目前位置與時速提醒前方的測速照相。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 開車時依目前位置與時速提醒前方的測速照相，鎖螢幕也會繼續提醒。
+        ITSAppUsesNonExemptEncryption: false

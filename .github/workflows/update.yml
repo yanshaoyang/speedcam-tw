@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ['ios/**', '.github/workflows/ios.yml']
 
 permissions:
   contents: write
@@ -39,6 +40,12 @@ jobs:
             git commit -m "更新測速資料 $(TZ=Asia/Taipei date +%F)"
             git push
           fi
+
+      - name: 產生 AltStore／SideStore 來源
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/make_altstore_source.py
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

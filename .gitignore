@@ -1,2 +1,9 @@
 web/data/status.json
 __pycache__/
+ios/SpeedCam/Resources/cameras.json
+ios/SpeedCam.xcodeproj/
+ios/SpeedCam/Info.plist
+ios/build/
+ios/Payload/
+*.ipa
+web/altstore.json

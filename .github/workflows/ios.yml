@@ -1,0 +1,55 @@
+name: 打包 iPhone App
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 判斷邏輯測試
+        run: |
+          swiftc ios/SpeedCam/Core/SpeedCore.swift ios/Tests/main.swift -o "$RUNNER_TEMP/coretests"
+          "$RUNNER_TEMP/coretests"
+
+      - name: 產生 Xcode 專案（內建最新測速資料）
+        run: |
+          brew install xcodegen
+          mkdir -p ios/SpeedCam/Resources
+          cp web/data/cameras.json ios/SpeedCam/Resources/cameras.json
+          cd ios && xcodegen generate
+
+      - name: 編譯（不簽名；AltStore／SideStore 安裝時用你的 Apple ID 簽）
+        run: |
+          cd ios
+          xcodebuild -project SpeedCam.xcodeproj -scheme SpeedCam -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SpeedCam.app Payload/
+          zip -qry SpeedCam.ipa Payload
+          ls -l SpeedCam.ipa
+
+      - name: 發佈到 GitHub Releases，並更新 AltStore／SideStore 來源
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -nE 's/.*MARKETING_VERSION: "([^"]+)".*/\1/p' ios/project.yml | head -1)
+          TAG="ios-$V-${{ github.run_number }}"
+          gh release create "$TAG" ios/SpeedCam.ipa --target "$GITHUB_SHA" \
+            --title "測速提醒 App $V（第 ${{ github.run_number }} 版）" --notes-file ios/RELEASE_NOTES.md
+          gh workflow run update.yml
