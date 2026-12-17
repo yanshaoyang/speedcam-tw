@@ -37,6 +37,9 @@ App 改版：推到 `ios/` 後，GitHub 的 Mac 雲端主機自動編譯成 `.ip
 - 沒有移動式測速（官方沒有即時資料）、區間測速、闖紅燈照相。
 - 高架橋上下重疊的路段無法分辨，可用「不準」排除。
 
+## 交接
+完整需求、架構、決定與下一步：[docs/交接.md](docs/交接.md)
+
 ## 檔案
 - `ios/`：iPhone App（`SpeedCam/Core/SpeedCore.swift` 判斷邏輯，與網頁版同規則；`project.yml` 給 XcodeGen）
 - `.github/workflows/ios.yml`：編譯 App、發佈 Release；`scripts/make_altstore_source.py` 產生 AltStore／SideStore 來源
