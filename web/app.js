@@ -272,6 +272,19 @@
   $('testOver').onclick = () => { unlockAudio(); playAlert('over', 60); };
   $('btnUnmute').onclick = () => { if (confirm('恢復全部標為不準的點？')) { muted.clear(); saveMuted(); renderHistory(); } };
 
+  // ---------- 安裝 App 版：複製 AltStore／SideStore 來源網址 ----------
+  $('srcUrl').onfocus = (e) => e.target.select();
+  $('btnCopySrc').onclick = async () => {
+    const input = $('srcUrl');
+    let ok = false;
+    try { await navigator.clipboard.writeText(input.value); ok = true; } catch (e) {
+      input.focus(); input.setSelectionRange(0, input.value.length);
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    }
+    $('btnCopySrc').textContent = ok ? '已複製' : '請長按網址複製';
+    setTimeout(() => { $('btnCopySrc').textContent = '複製'; }, 2500);
+  };
+
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   loadData();
 })();

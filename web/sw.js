@@ -1,5 +1,5 @@
 // 離線快取：程式用快取（背景更新），測速資料先抓網路、沒訊號用快取
-const V = 'sc-v1';
+const V = 'sc-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

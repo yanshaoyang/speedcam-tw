@@ -15,6 +15,15 @@ h1 { margin:24px 0 0; font-size:32px; }
 .lead { margin:0; color:var(--muted); }
 .notes { margin:0; padding-left:20px; line-height:1.6; }
 
+.install { border-top:1px solid #222c38; padding-top:8px; }
+.install summary { color:#6fb3ff; padding:8px 0; cursor:pointer; }
+.install a { color:#6fb3ff; }
+.install .btn { display:block; text-align:center; text-decoration:none; color:var(--fg); background:#263241;
+  border-radius:12px; padding:14px 16px; margin:10px 0; font-weight:600; }
+.copyRow { display:flex; gap:8px; }
+.copyRow input { flex:1; min-width:0; font:inherit; font-size:14px; color:var(--fg); background:var(--card);
+  border:1px solid #263241; border-radius:12px; padding:10px; }
+
 .banner { background:#3a2a07; color:var(--warn); border-radius:12px; padding:10px 14px; font-size:15px; }
 .speedBox { text-align:center; margin-top:8px; }
 #speed { font-size:120px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }

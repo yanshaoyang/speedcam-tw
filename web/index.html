@@ -27,6 +27,17 @@
   <p id="dataLine" class="muted">讀取測速資料中…</p>
   <button id="btnStart" class="big">開始</button>
   <button id="btnSettings0" class="link">設定</button>
+  <details id="install" class="install">
+    <summary>安裝 App 版（可以鎖螢幕、在背景提醒）</summary>
+    <p class="muted small">iPhone 先裝好 AltStore 或 SideStore，再點下面的按鈕加入來源，然後在來源裡安裝「測速提醒」。</p>
+    <a id="lnkAltStore" class="btn" href="altstore://source?url=https%3A%2F%2Fyanshaoyang.github.io%2Fspeedcam-tw%2Faltstore.json">加入 AltStore</a>
+    <a id="lnkSideStore" class="btn" href="sidestore://source?url=https%3A%2F%2Fyanshaoyang.github.io%2Fspeedcam-tw%2Faltstore.json">加入 SideStore</a>
+    <p class="muted small">按鈕沒反應時：改用 <a id="lnkAltStoreWeb" href="https://altstore.io/source/yanshaoyang.github.io/speedcam-tw/altstore.json">AltStore 官方連結</a>，或複製下面的來源網址，到 AltStore 的「Sources → ＋」貼上。</p>
+    <div class="copyRow">
+      <input id="srcUrl" readonly value="https://yanshaoyang.github.io/speedcam-tw/altstore.json">
+      <button id="btnCopySrc">複製</button>
+    </div>
+  </details>
 </section>
 
 <section id="main" class="screen hidden">
