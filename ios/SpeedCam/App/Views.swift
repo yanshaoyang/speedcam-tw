@@ -3,23 +3,14 @@ import UIKit
 
 @main
 struct SpeedCamApp: App {
-    @StateObject private var settings: AppSettings
-    @StateObject private var store: CameraStore
-    @StateObject private var driver: Driver
-
-    init() {
-        let s = AppSettings(), st = CameraStore()
-        _settings = StateObject(wrappedValue: s)
-        _store = StateObject(wrappedValue: st)
-        _driver = StateObject(wrappedValue: Driver(store: st, settings: s))
-    }
+    private let model = AppModel.shared
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(settings)
-                .environmentObject(store)
-                .environmentObject(driver)
+                .environmentObject(model.settings)
+                .environmentObject(model.store)
+                .environmentObject(model.driver)
         }
     }
 }
@@ -88,7 +79,8 @@ struct ContentView: View {
                 Text("• 出發前按「開始」，行車中請勿操作手機。")
                 Text("• 開始後可以鎖螢幕、切到導航或音樂，會在背景繼續提醒（螢幕上方會出現藍色定位標示）。")
                 Text("• 手機用藍牙連車上音響，提醒會從車上喇叭出來，音樂不會中斷。")
-                Text("• 背景 GPS 比較耗電，開車時建議接充電線。")
+                Text("• 開車時可以說「嘿 Siri，測速提醒誤叫」「…漏叫」「…記錄」，App 會記下當下位置和剛剛的路線。")
+                Text("• 開始後鎖螢幕最省電；附近沒有照相機時會自動降低 GPS 精準度。")
             }
             .font(.callout)
             Button { driver.start() } label: {
@@ -106,7 +98,8 @@ struct ContentView: View {
                     .font(.system(size: 120, weight: .heavy, design: .rounded)).monospacedDigit()
                     .foregroundColor(driver.display?.over == true ? overColor : .white)
                 Text("km/h").font(.title3).foregroundColor(.gray)
-                Text(gpsText).font(.footnote).foregroundColor(.gray)
+                Text(driver.powerMode == .high ? gpsText : "\(gpsText) · \(driver.powerMode.label)")
+                    .font(.footnote).foregroundColor(.gray)
             }
             cameraCard
         }
@@ -155,7 +148,9 @@ struct SettingsView: View {
     @EnvironmentObject var driver: Driver
     @Environment(\.dismiss) private var dismiss
 
-    private let timeFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f }()
+    @State private var export: ExportFile?
+    @State private var noLog = false
+    private let dayFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "M/d HH:mm"; return f }()
 
     var body: some View {
         NavigationStack {
@@ -188,14 +183,51 @@ struct SettingsView: View {
                     }
                     Toggle("只提醒同方向的照相機", isOn: $settings.dirFilter)
                     Toggle("開始後螢幕保持亮著", isOn: $settings.keepScreenOn)
+                    Toggle("省電：附近沒有照相機時降低 GPS 精準度", isOn: $settings.powerSave)
+                }
+                Section {
+                    if driver.reports.isEmpty {
+                        Text("還沒有語音回報").foregroundColor(.gray)
+                    }
+                    ForEach(driver.reports) { rp in
+                        HStack {
+                            Text("\(dayFmt.string(from: rp.time)) \(rp.kind.label)：\(rp.camera?.address ?? rp.note ?? "目前位置")")
+                                .font(.footnote)
+                            Spacer()
+                            if rp.kind == .wrong, let cam = rp.camera {
+                                if settings.muted.contains(cam.id) {
+                                    Text("已標記").font(.footnote).foregroundColor(.gray)
+                                } else {
+                                    Button("標為不準") { driver.mute(cam) }.buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                    }
+                    if !driver.reports.isEmpty {
+                        Button("清除回報清單") { driver.clearReports() }
+                    }
+                } header: {
+                    Text("語音回報")
+                } footer: {
+                    Text("開車時說「嘿 Siri，測速提醒誤叫」「嘿 Siri，測速提醒漏叫」「嘿 Siri，測速提醒記錄」。誤叫只記錄不會馬上靜音，停車後在這裡確認再按「標為不準」。")
+                }
+                Section {
+                    Button("匯出行車紀錄（最近 14 天）") {
+                        if let u = TripLog.exportFile() { export = ExportFile(url: u) } else { noLog = true }
+                    }
+                    if noLog { Text("還沒有行車紀錄").foregroundColor(.gray) }
+                } header: {
+                    Text("行車紀錄")
+                } footer: {
+                    Text(TripLog.summary() + "。匯出後用 LINE 或「儲存到檔案」傳給開發者分析。")
                 }
                 Section {
                     if driver.history.isEmpty {
-                        Text("這次開車還沒有提醒").foregroundColor(.gray)
+                        Text("還沒有提醒").foregroundColor(.gray)
                     }
                     ForEach(driver.history) { h in
                         HStack {
-                            Text("\(timeFmt.string(from: h.time)) \(h.camera.address)（速限 \(h.camera.limit > 0 ? String(h.camera.limit) : "?")）")
+                            Text("\(dayFmt.string(from: h.time)) \(h.camera.address)（速限 \(h.camera.limit > 0 ? String(h.camera.limit) : "?")）")
                                 .font(.footnote)
                             Spacer()
                             if settings.muted.contains(h.camera.id) {
@@ -228,6 +260,7 @@ struct SettingsView: View {
             }
             .navigationTitle("設定")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .sheet(item: $export) { f in ShareSheet(url: f.url) }
         }
         .preferredColorScheme(.dark)
     }
@@ -236,4 +269,19 @@ struct SettingsView: View {
         let i = Bundle.main.infoDictionary
         return "\(i?["CFBundleShortVersionString"] as? String ?? "?")（\(i?["CFBundleVersion"] as? String ?? "?")）"
     }
+}
+
+
+struct ExportFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// iPhone 的分享面板（LINE、儲存到檔案、AirDrop…）
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

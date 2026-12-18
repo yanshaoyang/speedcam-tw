@@ -121,6 +121,16 @@ def parse_heading(text):
     return None  # 多個方向或看不懂：不過濾方向
 
 
+def parse_axis(text):
+    """方向不明時的道路走向：「南北雙向」→ 0、「東西雙向」→ 90；看不出來回傳 None。"""
+    t = re.sub(r"\s", "", text or "")
+    ns = "南北" in t or "北南" in t
+    ew = "東西" in t or "西東" in t
+    if ns != ew:
+        return 0 if ns else 90
+    return None
+
+
 def parse_limit(text):
     t = text or ""
     m = re.search(r"小[型客車]*\D{0,3}(\d{2,3})", t)
@@ -157,7 +167,9 @@ def convert(rows):
             if key in seen:
                 continue
             seen.add(key)
-            cams.append([round(lat, 6), round(lon, 6), lim, -1 if head is None else head, addr, raw_dir])
+            axis = parse_axis(raw_dir) if head is None else None
+            cams.append([round(lat, 6), round(lon, 6), lim, -1 if head is None else head, addr, raw_dir,
+                         -1 if axis is None else axis])
     cams.sort(key=lambda c: (c[0], c[1]))
     return cams, bad
 

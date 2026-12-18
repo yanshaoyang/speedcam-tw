@@ -18,6 +18,11 @@ class T(unittest.TestCase):
         for t, want in cases.items():
             self.assertEqual(u.parse_heading(t), want, t)
 
+    def test_axis(self):
+        for text, want in {"南北雙向": 0, "東西雙向(區間測速)": 90, "北南雙向": 0, "雙向": None,
+                           "南北雙向兼南下闖紅燈": 0, "往大溪方向": None, "東西向": 90}.items():
+            self.assertEqual(u.parse_axis(text), want, text)
+
     def test_limit(self):
         self.assertEqual(u.parse_limit("50"), 50)
         self.assertEqual(u.parse_limit("70公里"), 70)
@@ -32,7 +37,8 @@ class T(unittest.TestCase):
             taichung = [c for c in cams if "臺中" in c[4]][0]
             self.assertEqual((taichung[0], taichung[1], taichung[2], taichung[3]), (24.16, 120.64, 70, 180))
             both = [c for c in cams if "板橋" in c[4]][0]
-            self.assertEqual(both[3], -1)
+            self.assertEqual((both[3], both[6]), (-1, -1))
+            self.assertEqual(taichung[6], -1)
 
     def test_split_limits(self):
         rows = [{"CityName": "桃園市", "Address": "x", "Longitude": "121.2", "Latitude": "24.9", "direct": "南向60北向70", "limit": "60"}]

@@ -1,13 +1,14 @@
 import Foundation
 
-// 測速照相判斷邏輯（與網頁版 web/core.js、app.js 相同規則）。只用 Foundation，可單獨編譯測試。
+// 測速照相判斷邏輯。只用 Foundation，可單獨編譯測試（ios/Tests/main.swift）。
 
 /// 一支測速照相機（cameras.json 的一列）
-struct Camera: Hashable {
+struct Camera: Hashable, Codable {
     let lat: Double
     let lon: Double
     let limit: Int          // 0 = 速限不明
     let heading: Double?    // 行車方向角度（北=0）；nil = 雙向或不明
+    let axis: Double?       // 方向不明時的道路走向：0 = 南北、90 = 東西；nil = 不明
     let address: String
     let rawDirection: String
 
@@ -25,8 +26,10 @@ enum CameraData {
         for r in rows where r.count >= 5 {
             guard let lat = (r[0] as? NSNumber)?.doubleValue, let lon = (r[1] as? NSNumber)?.doubleValue else { continue }
             let h = (r[3] as? NSNumber)?.doubleValue ?? -1
+            let ax = r.count > 6 ? ((r[6] as? NSNumber)?.doubleValue ?? -1) : -1
             cams.append(Camera(lat: lat, lon: lon, limit: (r[2] as? NSNumber)?.intValue ?? 0,
-                               heading: h < 0 ? nil : h, address: r[4] as? String ?? "",
+                               heading: h < 0 ? nil : h, axis: ax < 0 ? nil : ax,
+                               address: r[4] as? String ?? "",
                                rawDirection: r.count > 5 ? (r[5] as? String ?? "") : ""))
         }
         return Parsed(cams: cams, changed: obj["changed"] as? String ?? "", source: obj["source"] as? String ?? "")
@@ -88,7 +91,7 @@ struct MotionEstimator {
     }
 }
 
-enum AlertKind { case notice, over }
+enum AlertKind: String { case notice, over }
 
 struct TrackerOptions {
     var dirFilter = true
@@ -97,23 +100,48 @@ struct TrackerOptions {
     var range = 1200.0
 }
 
-/// 決定什麼時候提醒：前方、同方向、橫向偏離不大的照相機；超速才大聲警告
+/// 決定什麼時候提醒。1.1 版起同時追蹤多支照相機：旁邊誤判的照相機不會把真正那支的確認次數歸零。
 final class Tracker {
     struct Display { let camera: Camera; let distance: Double; let over: Bool }
-    struct Result { var alert: AlertKind?; var newCamera: Camera? }
+    struct Eval { let d: Double; let along: Double; let cross: Double; let ahead: Bool; let dirOk: Bool; let dirDiff: Double? }
+    struct Event { let kind: AlertKind; let camera: Camera; let eval: Eval }
+    struct Result {
+        var alert: Event?
+        var newCameras: [Camera] = []
+        var passed: [(camera: Camera, minD: Double)] = []
+    }
 
     var muted: Set<String> = []
     private(set) var display: Display?
 
-    private struct Active { let cam: Camera; var hits = 0; var stage = 0; var minD: Double; var miss = 0; var overAlerted = false; var d: Double }
-    private var active: Active?
+    private struct Track {
+        let cam: Camera
+        var e: Eval
+        var hits = 0
+        var stage = 0
+        var minD: Double
+        var miss = 0
+        var overAlerted = false
+    }
+    private var tracks: [String: Track] = [:]
     private var passed: [String: Date] = [:]
     static let passedSeconds = 120.0
 
     static func alertDistance(_ kmh: Double) -> Double { min(1000, max(300, kmh * 8)) }
     static func isOver(_ kmh: Double, _ limit: Int, _ margin: Double) -> Bool { limit > 0 && kmh > Double(limit) + margin }
 
-    struct Eval { let d: Double; let along: Double; let cross: Double; let ahead: Bool; let dirOk: Bool }
+    /// 方向是否相符：有行車方向的差 80 度內；「南北／東西雙向」只看道路走向，差 60 度內；完全不明的不過濾
+    static func dirCheck(_ cam: Camera, heading: Double) -> (ok: Bool, diff: Double?) {
+        if let h = cam.heading {
+            let d = Geo.angleDiff(h, heading)
+            return (d <= 80, d)
+        }
+        if let a = cam.axis {
+            let d = min(Geo.angleDiff(a, heading), Geo.angleDiff(a + 180, heading))
+            return (d <= 60, d)
+        }
+        return (true, nil)
+    }
 
     static func evaluate(_ cam: Camera, _ pos: Position, heading: Double, dirFilter: Bool) -> Eval {
         let d = Geo.distance(pos.lat, pos.lon, cam.lat, cam.lon)
@@ -121,23 +149,53 @@ final class Tracker {
         let along = d * cos(Geo.rad(rel))
         let cross = abs(d * sin(Geo.rad(rel)))
         let ahead = along > -5 && cross <= 70 + 0.15 * max(along, 0)
-        let dirOk = !dirFilter || cam.heading == nil || Geo.angleDiff(cam.heading!, heading) <= 80
-        return Eval(d: d, along: along, cross: cross, ahead: ahead, dirOk: dirOk)
+        let dc = dirCheck(cam, heading: heading)
+        return Eval(d: d, along: along, cross: cross, ahead: ahead, dirOk: !dirFilter || dc.ok, dirDiff: dc.diff)
     }
 
-    func findNext(_ cams: [Camera], _ pos: Position, _ opts: TrackerOptions, now: Date) -> (cam: Camera, d: Double)? {
-        guard let heading = pos.heading else { return nil }
+    /// 前方、方向相符、範圍內的照相機（近到遠）
+    func candidates(_ cams: [Camera], _ pos: Position, _ opts: TrackerOptions, now: Date) -> [(cam: Camera, e: Eval)] {
+        guard let heading = pos.heading else { return [] }
         let dLat = opts.range / 111000, dLon = opts.range / (111000 * cos(Geo.rad(pos.lat)))
-        var best: (cam: Camera, d: Double, along: Double)?
+        var out: [(cam: Camera, e: Eval)] = []
         for cam in cams {
             if abs(cam.lat - pos.lat) > dLat || abs(cam.lon - pos.lon) > dLon { continue }
             if skip(cam.id, now: now) { continue }
             let e = Tracker.evaluate(cam, pos, heading: heading, dirFilter: opts.dirFilter)
-            if e.d > opts.range || !e.ahead || !e.dirOk { continue }
-            if best == nil || e.along < best!.along { best = (cam, e.d, e.along) }
+            if e.d <= opts.range && e.ahead && e.dirOk { out.append((cam: cam, e: e)) }
         }
-        return best.map { (cam: $0.cam, d: $0.d) }
+        return out.sorted { $0.e.along < $1.e.along }
     }
+
+    /// 相容舊介面：前方最近的一支
+    func findNext(_ cams: [Camera], _ pos: Position, _ opts: TrackerOptions, now: Date) -> (cam: Camera, d: Double)? {
+        candidates(cams, pos, opts, now: now).first.map { (cam: $0.cam, d: $0.e.d) }
+    }
+
+    /// 身旁 radius 公尺內的照相機與判斷結果（記錄「經過卻沒提醒」用）
+    func nearby(_ cams: [Camera], _ pos: Position, radius: Double, dirFilter: Bool) -> [(cam: Camera, e: Eval)] {
+        guard let heading = pos.heading else { return [] }
+        let dLat = radius / 111000, dLon = radius / (111000 * cos(Geo.rad(pos.lat)))
+        var out: [(cam: Camera, e: Eval)] = []
+        for cam in cams where abs(cam.lat - pos.lat) <= dLat && abs(cam.lon - pos.lon) <= dLon {
+            let e = Tracker.evaluate(cam, pos, heading: heading, dirFilter: dirFilter)
+            if e.d <= radius { out.append((cam: cam, e: e)) }
+        }
+        return out
+    }
+
+    /// 最近一支照相機的距離（不分方向；省電判斷用）。within 範圍內沒有就回傳 nil
+    static func nearestDistance(_ cams: [Camera], lat: Double, lon: Double, within: Double) -> Double? {
+        let dLat = within / 111000, dLon = within / (111000 * cos(Geo.rad(lat)))
+        var best: Double?
+        for cam in cams where abs(cam.lat - lat) <= dLat && abs(cam.lon - lon) <= dLon {
+            let d = Geo.distance(lat, lon, cam.lat, cam.lon)
+            if d <= within && (best == nil || d < best!) { best = d }
+        }
+        return best
+    }
+
+    func wasAlerted(_ id: String) -> Bool { (tracks[id]?.stage ?? 0) > 0 || passed[id] != nil }
 
     private func skip(_ id: String, now: Date) -> Bool {
         if muted.contains(id) { return true }
@@ -145,43 +203,70 @@ final class Tracker {
         return false
     }
 
-    func reset() { active = nil; display = nil }
+    func reset() { tracks = [:]; display = nil }
 
     func update(_ pos: Position, cams: [Camera], opts: TrackerOptions, now: Date = Date()) -> Result {
         var result = Result()
         let moving = pos.kmh >= 8 && pos.heading != nil && pos.accuracy <= 80
-        let next = moving ? findNext(cams, pos, opts, now: now) : nil
-        var over = false
+        let cands = moving ? candidates(cams, pos, opts, now: now) : []
 
-        if let n = next, active?.cam.id != n.cam.id {
-            if let a = active, a.stage > 0 { passed[a.cam.id] = now }
-            active = Active(cam: n.cam, minD: n.d, d: n.d)
+        var seen: [String] = []
+        for c in cands {
+            let id = c.cam.id
+            seen.append(id)
+            var t = tracks[id] ?? Track(cam: c.cam, e: c.e, minD: c.e.d)
+            t.hits += 1
+            t.miss = 0
+            t.e = c.e
+            t.minD = min(t.minD, c.e.d)
+            tracks[id] = t
         }
-        if var a = active, let n = next, a.cam.id == n.cam.id {
-            a.hits += 1; a.miss = 0; a.d = n.d; a.minD = min(a.minD, n.d)
-            over = Tracker.isOver(pos.kmh, a.cam.limit, opts.margin)
-            if a.stage == 0 && a.hits >= 2 && n.d <= Tracker.alertDistance(pos.kmh) {
-                a.stage = 1
-                result.newCamera = a.cam
-                if over { result.alert = .over; a.overAlerted = true }
-                else if opts.softUnder { result.alert = .notice }
-            } else if a.stage >= 1 && over && n.d > 40 && (!a.overAlerted || (a.stage == 1 && n.d <= 150)) {
-                if n.d <= 150 { a.stage = 2 }
-                a.overAlerted = true
-                result.alert = .over
-            }
-            active = a
-        } else if var a = active, moving {
-            // 照相機已不在前方：通過了，或連續 3 次不符（轉彎離開）
-            a.miss += 1
-            if a.miss >= 3 || a.minD < 150 {
-                if a.stage > 0 { passed[a.cam.id] = now }
-                active = nil
-            } else {
-                active = a
+        if moving {
+            // 不在前方的：通過了，或連續 3 次不符（轉彎離開）
+            for (id, track) in tracks where !seen.contains(id) {
+                var t = track
+                t.miss += 1
+                if t.miss >= 3 || t.minD < 150 {
+                    if t.stage > 0 {
+                        passed[id] = now
+                        result.passed.append((camera: t.cam, minD: t.minD))
+                    }
+                    tracks[id] = nil
+                } else {
+                    tracks[id] = t
+                }
             }
         }
-        if let a = active, a.stage > 0 { display = Display(camera: a.cam, distance: a.d, over: over) } else { display = nil }
+
+        var alerts: [Event] = []
+        for id in seen {   // 近到遠
+            guard var t = tracks[id] else { continue }
+            let over = Tracker.isOver(pos.kmh, t.cam.limit, opts.margin)
+            if t.stage == 0 && t.hits >= 2 && t.e.d <= Tracker.alertDistance(pos.kmh) {
+                t.stage = 1
+                result.newCameras.append(t.cam)
+                if over {
+                    alerts.append(Event(kind: .over, camera: t.cam, eval: t.e))
+                    t.overAlerted = true
+                } else if opts.softUnder {
+                    alerts.append(Event(kind: .notice, camera: t.cam, eval: t.e))
+                }
+            } else if t.stage >= 1 && over && t.e.d > 40 && (!t.overAlerted || (t.stage == 1 && t.e.d <= 150)) {
+                if t.e.d <= 150 { t.stage = 2 }
+                t.overAlerted = true
+                alerts.append(Event(kind: .over, camera: t.cam, eval: t.e))
+            }
+            tracks[id] = t
+        }
+        result.alert = alerts.first(where: { $0.kind == .over }) ?? alerts.first
+
+        // 畫面：前方最近、已提醒過的那支；停車時保留原本的畫面
+        if let id = seen.first(where: { (tracks[$0]?.stage ?? 0) > 0 }), let t = tracks[id] {
+            display = Display(camera: t.cam, distance: t.e.d, over: Tracker.isOver(pos.kmh, t.cam.limit, opts.margin))
+        } else if moving || display.map({ tracks[$0.camera.id] == nil }) ?? true {
+            display = nil
+        }
+        passed = passed.filter { now.timeIntervalSince($0.value) < 600 }
         return result
     }
 }

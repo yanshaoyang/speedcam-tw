@@ -8,8 +8,8 @@ func check(_ ok: Bool, _ msg: String, line: Int = #line) {
 }
 func N(_ m: Double) -> Double { 25.0 + m / 111195 }
 func E(_ m: Double) -> Double { 121.5 + m / (111195 * cos(25 * Double.pi / 180)) }
-func cam(_ lat: Double, _ lon: Double, _ lim: Int, _ h: Double?, _ name: String) -> Camera {
-    Camera(lat: lat, lon: lon, limit: lim, heading: h, address: name, rawDirection: "")
+func cam(_ lat: Double, _ lon: Double, _ lim: Int, _ h: Double?, _ name: String, axis: Double? = nil) -> Camera {
+    Camera(lat: lat, lon: lon, limit: lim, heading: h, axis: axis, address: name, rawDirection: "")
 }
 
 // 1. 找前方同方向的照相機
@@ -59,10 +59,37 @@ check(alerts == ["over:A", "over:A"], "超速經過 A 應警告兩次：\(alerts
 drive(to: 4200, kmh: 60)
 check(alerts == ["over:A", "over:A", "notice:C"], "守速經過 C 輕提醒一次：\(alerts)")
 
-// 3. 讀資料格式
-let json = #"{"changed":"2026-12-17 03:17","source":"x","cams":[[25.1,121.5,60,0,"臺北市 某路","南向北"],[25.2,121.6,0,-1,"新北市","雙向"]]}"#
+// 3. 讀資料格式（1.0 的 6 欄與 1.1 的 7 欄都能讀）
+let json = #"{"changed":"2026-12-17 03:17","source":"x","cams":[[25.1,121.5,60,0,"臺北市 某路","南向北"],[25.2,121.6,0,-1,"新北市","南北雙向",0],[25.3,121.7,50,-1,"x","雙向",-1]]}"#
 let parsed = CameraData.parse(json.data(using: .utf8)!)
-check(parsed?.cams.count == 2 && parsed?.cams[0].heading == 0 && parsed?.cams[1].heading == nil && parsed?.changed == "2026-12-17 03:17", "解析 cameras.json")
+check(parsed?.cams.count == 3 && parsed?.cams[0].heading == 0 && parsed?.cams[0].axis == nil
+      && parsed?.cams[1].heading == nil && parsed?.cams[1].axis == 0 && parsed?.cams[2].axis == nil
+      && parsed?.changed == "2026-12-17 03:17", "解析 cameras.json")
+
+// 4. 南北雙向：往北開提醒，往東開（橫向道路）不提醒
+let nsCam = cam(25.0, E(300), 50, nil, "南北雙向路口", axis: 0)
+check(t.findNext([nsCam], Position(lat: 25.0, lon: 121.5, heading: 90, kmh: 60, accuracy: 8), opts, now: now) == nil, "南北雙向，往東開不提醒")
+check(t.findNext([cam(N(300), 121.5, 50, nil, "南北雙向", axis: 0)], pos, opts, now: now) != nil, "南北雙向，往北開提醒")
+check(t.findNext([cam(25.0, E(300), 50, nil, "東西雙向", axis: 90)], Position(lat: 25.0, lon: 121.5, heading: 270 - 180, kmh: 60, accuracy: 8), opts, now: now) != nil, "東西雙向，往東開提醒")
+
+// 5. 誤判的照相機時有時無，不能把真正那支的確認次數歸零（1.0 的缺陷）
+let real = cam(N(300), 121.5, 60, 0, "真的")
+let fake = cam(N(150), E(20), 60, nil, "誤判")
+let tr2 = Tracker()
+var mm = 0.0, s2 = 2_000_000.0
+var alerts2: [String] = []
+for i in 0..<6 {   // 1.0 的邏輯在這 6 秒內，真的那支一次都不會叫
+    let list = i % 2 == 0 ? [real, fake] : [real]
+    let res = tr2.update(Position(lat: N(mm), lon: 121.5, heading: 0, kmh: 50, accuracy: 8), cams: list, opts: TrackerOptions(),
+                         now: Date(timeIntervalSince1970: s2))
+    if let a = res.alert { alerts2.append(a.camera.address) }
+    mm += 50 / 3.6; s2 += 1
+}
+check(alerts2.contains("真的"), "時有時無的誤判點不影響真的照相機：\(alerts2)")
+
+// 6. 省電用：最近照相機距離
+check(abs((Tracker.nearestDistance(cams, lat: 25.0, lon: 121.5, within: 5000) ?? 0) - 1000) < 2, "最近照相機 1000 公尺")
+check(Tracker.nearestDistance(cams, lat: 25.0, lon: 121.5, within: 500) == nil, "500 公尺內沒有")
 
 print(failures == 0 ? "邏輯測試全部通過" : "邏輯測試失敗 \(failures) 項")
 exit(failures == 0 ? 0 : 1)

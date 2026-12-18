@@ -40,7 +40,11 @@
     const cross = Math.abs(d * Math.sin(rad(rel)));
     // 在前方，且橫向偏離不大（排除平行道路、旁邊的路）
     const ahead = along > -5 && cross <= 70 + 0.15 * Math.max(along, 0);
-    const dirOk = !opts.dirFilter || cam[3] < 0 || angleDiff(cam[3], pos.heading) <= 80;
+    // 有行車方向：差 80 度內；「南北／東西雙向」(cam[6]=0/90)：道路走向差 60 度內；完全不明：不過濾
+    let dirOk = true;
+    if (cam[3] >= 0) dirOk = angleDiff(cam[3], pos.heading) <= 80;
+    else if (cam[6] != null && cam[6] >= 0) dirOk = Math.min(angleDiff(cam[6], pos.heading), angleDiff(cam[6] + 180, pos.heading)) <= 60;
+    dirOk = !opts.dirFilter || dirOk;
     return { d, along, cross, ahead, dirOk };
   }
 

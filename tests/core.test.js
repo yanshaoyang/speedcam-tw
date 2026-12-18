@@ -23,6 +23,11 @@ assert.strictEqual(C.findNext([same], pos, { ...opts, muted: new Set([C.camId(sa
 assert.ok(C.findNext([same], { ...pos, heading: 15 }, opts));
 assert.ok(C.findNext([[same[0], same[1], 60, 60, '彎道', '']], pos, opts));
 assert.strictEqual(C.findNext([[same[0], same[1], 60, 100, '轉角', '']], pos, opts), null);
+// 南北雙向：往北開會提醒，往東開不會
+const ns = [north(300), 121.5, 50, -1, '南北雙向', '南北雙向', 0];
+assert.ok(C.findNext([ns], pos, opts));
+assert.strictEqual(C.findNext([[25.0, east(300), 50, -1, '南北雙向路口', '南北雙向', 0]], { ...pos, heading: 90 }, opts), null);
+assert.ok(C.findNext([[25.0, east(300), 50, -1, '東西雙向', '東西雙向', 90]], { ...pos, heading: 90 }, opts));
 assert.strictEqual(C.alertDistance(30), 300);
 assert.strictEqual(C.alertDistance(80), 640);
 assert.strictEqual(C.alertDistance(130), 1000);
