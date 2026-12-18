@@ -48,7 +48,7 @@ func drive(to: Double, kmh: Double) {
         let mv = motion.feed(lat: N(m), lon: 121.5, t: sec, speed: kmh / 3.6, course: 0)
         let r = tr.update(Position(lat: N(m), lon: 121.5, heading: mv.heading, kmh: mv.kmh, accuracy: 8),
                           cams: cams, opts: TrackerOptions(), now: Date(timeIntervalSince1970: sec))
-        if let a = r.alert { alerts.append("\(a == .over ? "over" : "notice"):\(tr.display?.camera.address ?? "?")") }
+        if let a = r.alert { alerts.append("\(a.kind == .over ? "over" : "notice"):\(a.camera.address)") }
         m += kmh / 3.6; sec += 1
     }
 }
