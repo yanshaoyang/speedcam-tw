@@ -116,5 +116,9 @@ var autoOpts = TrackerOptions(); autoOpts.secondDistance = 500
 check(autoOpts.stageDistances(kmh: 50) == [400], "自動距離 400 公尺時，第二段 500 公尺不成立")
 check(AlertKind.passed.rawValue == "passed", "通過事件")
 
+// 8. 方向名稱（1.3）
+check(Geo.directionName(0) == "往北" && Geo.directionName(44) == "往東北" && Geo.directionName(181) == "往南"
+      && Geo.directionName(350) == "往北" && Geo.directionName(-90) == "往西", "方向名稱")
+
 print(failures == 0 ? "邏輯測試全部通過" : "邏輯測試失敗 \(failures) 項")
 exit(failures == 0 ? 0 : 1)

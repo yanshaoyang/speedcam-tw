@@ -26,7 +26,7 @@ final class AlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDel
             let text: String
             switch kind {
             case .over: text = "超速，請減速。\(ahead)\(lim)"
-            case .notice: text = "\(ahead)\(lim)"
+            case .notice: text = limit > 0 ? "\(ahead)\(lim)" : ahead.replacingOccurrences(of: "測速，", with: "有照相機")
             case .passed: text = "已通過"
             }
             let u = AVSpeechUtterance(string: text)

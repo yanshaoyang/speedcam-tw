@@ -11,6 +11,7 @@ struct SpeedCamApp: App {
                 .environmentObject(model.settings)
                 .environmentObject(model.store)
                 .environmentObject(model.driver)
+                .environmentObject(model.custom)
         }
     }
 }
@@ -50,6 +51,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView().environmentObject(settings).environmentObject(store).environmentObject(driver)
+                .environmentObject(AppModel.shared.custom)
         }
         .onAppear { store.refreshIfStale() }
         .onChange(of: phase) { p in if p == .active { store.refreshIfStale() } }
@@ -79,7 +81,7 @@ struct ContentView: View {
                 Text("• 出發前按「開始」，行車中請勿操作手機。")
                 Text("• 開始後可以鎖螢幕、切到導航或音樂，會在背景繼續提醒（螢幕上方會出現藍色定位標示）。")
                 Text("• 手機用藍牙連車上音響，提醒會從車上喇叭出來，音樂不會中斷。")
-                Text("• 開車時可以說「嘿 Siri，測速提醒誤叫」「…漏叫」「…記錄」，App 會記下當下位置和剛剛的路線。")
+                Text("• 開車時遇到沒提醒的照相機，說「嘿 Siri，測速照相機」就會新增；誤叫時說「嘿 Siri，測速提醒誤叫」。")
                 Text("• 開始後鎖螢幕最省電；附近沒有照相機時會自動降低 GPS 精準度。")
             }
             .font(.callout)
@@ -143,6 +145,7 @@ struct ContentView: View {
 }
 
 struct SettingsView: View {
+    @EnvironmentObject var custom: CustomStore
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var store: CameraStore
     @EnvironmentObject var driver: Driver
@@ -230,6 +233,15 @@ struct SettingsView: View {
                     Toggle("省電：附近沒有照相機時降低 GPS 精準度", isOn: $settings.powerSave)
                 }
                 Section {
+                    NavigationLink("我新增的照相機（\(custom.items.count)）") { CustomCamerasView() }
+                    NavigationLink("已標為不準的點（\(settings.muted.count)）") { MutedView() }
+                    NavigationLink("已修改速限的點（\(settings.limitOverrides.count)）") { OverridesView() }
+                } header: {
+                    Text("我的修正")
+                } footer: {
+                    Text("開車時說「嘿 Siri，測速照相機」就會在剛剛經過的地方新增照相機。按錯的「不準」可以在這裡恢復。")
+                }
+                Section {
                     if driver.reports.isEmpty {
                         Text("還沒有語音回報").foregroundColor(.gray)
                     }
@@ -239,11 +251,7 @@ struct SettingsView: View {
                                 .font(.footnote)
                             Spacer()
                             if rp.kind == .wrong, let cam = rp.camera {
-                                if settings.muted.contains(cam.id) {
-                                    Text("已標記").font(.footnote).foregroundColor(.gray)
-                                } else {
-                                    Button("標為不準") { driver.mute(cam) }.buttonStyle(.bordered)
-                                }
+                                CameraMenu(camera: cam)
                             }
                         }
                     }
@@ -253,11 +261,11 @@ struct SettingsView: View {
                 } header: {
                     Text("語音回報")
                 } footer: {
-                    Text("開車時說「嘿 Siri，測速提醒誤叫」「嘿 Siri，測速提醒漏叫」「嘿 Siri，測速提醒記錄」。誤叫只記錄不會馬上靜音，停車後在這裡確認再按「標為不準」。")
+                    Text("開車時說「嘿 Siri，測速提醒誤叫」記下誤叫；「嘿 Siri，測速照相機」新增沒提醒的照相機；「嘿 Siri，測速提醒記錄」記一句話。誤叫只記錄不會馬上靜音，停車後在這裡按「修改」→「標為不準」。")
                 }
                 Section {
                     Button("匯出行車紀錄（最近 14 天）") {
-                        if let u = TripLog.exportFile() { export = ExportFile(url: u) } else { noLog = true }
+                        if let u = TripLog.exportFile(extra: driver.snapshot()) { export = ExportFile(url: u) } else { noLog = true }
                     }
                     if noLog { Text("還沒有行車紀錄").foregroundColor(.gray) }
                 } header: {
@@ -271,26 +279,18 @@ struct SettingsView: View {
                     }
                     ForEach(driver.history) { h in
                         HStack {
-                            Text("\(dayFmt.string(from: h.time)) \(h.camera.address)（速限 \(h.camera.limit > 0 ? String(h.camera.limit) : "?")）")
+                            Text("\(dayFmt.string(from: h.time)) \(h.camera.address)（\(limitText(settings.limitOverrides[h.camera.id] ?? driver.originalLimit(h.camera.id) ?? h.camera.limit))）")
                                 .font(.footnote)
                             Spacer()
-                            if settings.muted.contains(h.camera.id) {
-                                Text("已標記").font(.footnote).foregroundColor(.gray)
-                            } else {
-                                Button("不準") { driver.mute(h.camera) }.buttonStyle(.bordered)
-                            }
+                            CameraMenu(camera: h.camera)
                         }
-                    }
-                    HStack {
-                        Text("已標為不準：\(settings.muted.count) 個點")
-                        Spacer()
-                        Button("全部恢復") { settings.muted = [] }.disabled(settings.muted.isEmpty)
                     }
                 } header: {
                     Text("最近提醒過的點")
                 } footer: {
-                    Text("停車後再看：不準的點按「不準」，以後就不會再提醒。")
+                    Text("停車後再看：按「修改」可以標為不準（不再提醒）、取消不準，或改這支的速限。")
                 }
+                Group {
                 Section("測速資料") {
                     Text("共 \(store.cameras.count) 處")
                     Text("官方資料變動：\(store.changed.isEmpty ? "—" : store.changed)")
@@ -300,6 +300,7 @@ struct SettingsView: View {
                 }
                 Section("版本") {
                     Text(versionText).foregroundColor(.gray)
+                }
                 }
             }
             .navigationTitle("設定")

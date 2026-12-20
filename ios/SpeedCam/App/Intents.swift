@@ -15,13 +15,13 @@ struct ReportWrongIntent: AppIntent {
 }
 
 struct ReportMissedIntent: AppIntent {
-    static let title: LocalizedStringResource = "回報漏叫"
+    static let title: LocalizedStringResource = "新增照相機"
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let msg = AppModel.shared.driver.report(.missed)
+        let msg = AppModel.shared.driver.addCameraHere()
         return .result(dialog: "\(msg)")
     }
 }
@@ -70,6 +70,7 @@ struct SpeedCamShortcuts: AppShortcutsProvider {
             "\(.applicationName)誤叫", "\(.applicationName) 誤叫", "\(.applicationName)誤報",
         ])
         AppShortcut(intent: ReportMissedIntent(), phrases: [
+            "\(.applicationName)照相機", "\(.applicationName) 照相機", "\(.applicationName)有照相機",
             "\(.applicationName)漏叫", "\(.applicationName) 漏叫", "\(.applicationName)漏報",
         ])
         AppShortcut(intent: ReportNoteIntent(), phrases: [

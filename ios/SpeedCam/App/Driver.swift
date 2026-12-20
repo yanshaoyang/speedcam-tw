@@ -8,13 +8,15 @@ final class AppModel {
     let settings: AppSettings
     let store: CameraStore
     let log: TripLog
+    let custom: CustomStore
     let driver: Driver
     private init() {
-        let s = AppSettings(), st = CameraStore(), l = TripLog()
+        let s = AppSettings(), st = CameraStore(), l = TripLog(), cu = CustomStore()
         settings = s
         store = st
         log = l
-        driver = Driver(store: st, settings: s, log: l)
+        custom = cu
+        driver = Driver(store: st, settings: s, log: l, custom: cu)
     }
 }
 
@@ -38,6 +40,7 @@ final class AppSettings: ObservableObject {
     @Published var secondAlert: Int { didSet { d.set(secondAlert, forKey: "secondAlert") } }
     @Published var passSound: Bool { didSet { d.set(passSound, forKey: "passSound") } }
     @Published var muted: Set<String> { didSet { d.set(Array(muted), forKey: "muted") } }
+    @Published var limitOverrides: [String: Int] { didSet { d.set(limitOverrides, forKey: "limitOverrides") } }  // 照相機 id → 自己改的速限
 
     init() {
         let d = UserDefaults.standard  // init 裡先用區域變數，避免存取尚未初始化的 self
@@ -60,6 +63,7 @@ final class AppSettings: ObservableObject {
         secondAlert = d.integer(forKey: "secondAlert")
         passSound = d.bool(forKey: "passSound")
         muted = Set(d.stringArray(forKey: "muted") ?? [])
+        limitOverrides = (d.dictionary(forKey: "limitOverrides") as? [String: Int]) ?? [:]
     }
 }
 
@@ -116,6 +120,7 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     let store: CameraStore
     let settings: AppSettings
     let log: TripLog
+    let custom: CustomStore
     let player = AlertPlayer()
     private let manager = CLLocationManager()
     private let tracker = Tracker()
@@ -133,11 +138,13 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     private var lastBatteryLog = Date.distantPast
     private var nearLogged: [String: Date] = [:]
     private var tripAlerts = 0
+    private var recent: [(t: Date, lat: Double, lon: Double, heading: Double?, kmh: Double)] = []   // 最近 30 秒，新增照相機回推位置用
 
-    init(store: CameraStore, settings: AppSettings, log: TripLog) {
+    init(store: CameraStore, settings: AppSettings, log: TripLog, custom: CustomStore) {
         self.store = store
         self.settings = settings
         self.log = log
+        self.custom = custom
         super.init()
         manager.delegate = self
         manager.activityType = .automotiveNavigation
@@ -204,6 +211,90 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func mute(_ cam: Camera) { settings.muted.insert(cam.id) }
+
+    func toggleMute(_ cam: Camera) {
+        if settings.muted.contains(cam.id) { settings.muted.remove(cam.id) } else { settings.muted.insert(cam.id) }
+        log.write("mute", ["cam": camInfo(cam), "muted": settings.muted.contains(cam.id)])
+    }
+
+    /// 官方資料＋我新增的，套用自己改的速限
+    func allCameras() -> [Camera] {
+        let ov = settings.limitOverrides
+        let all = store.cameras + custom.items.map { $0.camera }
+        guard !ov.isEmpty else { return all }
+        return all.map { c in
+            guard let l = ov[c.id] else { return c }
+            return Camera(lat: c.lat, lon: c.lon, limit: l, heading: c.heading, axis: c.axis, address: c.address, rawDirection: c.rawDirection)
+        }
+    }
+
+    /// 清單顯示用：照相機 id → 地址
+    func cameraName(_ id: String) -> String {
+        if let c = (store.cameras + custom.items.map { $0.camera }).first(where: { $0.id == id }) {
+            return c.address + (c.rawDirection.isEmpty ? "" : "（\(c.rawDirection)）")
+        }
+        return "資料已更新，找不到這個點（\(id)）"
+    }
+
+    /// 沒改過之前的速限（官方或我新增時設定的）
+    func originalLimit(_ id: String) -> Int? {
+        (store.cameras + custom.items.map { $0.camera }).first(where: { $0.id == id })?.limit
+    }
+
+    /// 匯出紀錄時一併附上：我新增的照相機、不準、改過的速限
+    func snapshot() -> [String: Any] {
+        let f = ISO8601DateFormatter()
+        return ["custom": custom.items.map { c -> [String: Any] in
+                    ["lat": c.lat, "lon": c.lon, "heading": c.heading ?? -1, "limit": c.limit, "road": c.road,
+                     "created": f.string(from: c.created)] },
+                "muted": settings.muted.sorted(), "limitOverrides": settings.limitOverrides]
+    }
+
+    // MARK: 新增照相機（Siri：「測速照相機」「測速提醒漏叫」）
+
+    /// 在剛剛經過的地方新增照相機；回傳 Siri 要唸的話
+    func addCameraHere() -> String {
+        let now = Date()
+        let target = now.addingTimeInterval(-3)   // Siri 反應約 2～3 秒，往回推
+        var lat: Double, lon: Double, heading: Double?, speed: Double
+        if let fix = recent.min(by: { abs($0.t.timeIntervalSince(target)) < abs($1.t.timeIntervalSince(target)) }),
+           now.timeIntervalSince(fix.t) < 30 {
+            lat = fix.lat; lon = fix.lon; heading = fix.heading; speed = fix.kmh
+        } else if let l = lastLocation ?? manager.location {
+            lat = l.coordinate.latitude; lon = l.coordinate.longitude; heading = lastHeading; speed = rawKmh
+        } else {
+            _ = report(.missed, note: "新增失敗：沒有位置")
+            return "抓不到目前位置，沒有新增。請確認定位已開啟。"
+        }
+        if speed < 10 { heading = nil }   // 停著時方向不可靠：雙向都提醒
+
+        // 附近 200 公尺內有同方向的官方照相機
+        let near = store.cameras
+            .map { (cam: $0, d: Geo.distance(lat, lon, $0.lat, $0.lon)) }
+            .filter { $0.d < 200 && (heading == nil || Tracker.dirCheck($0.cam, heading: heading!).ok) }
+            .min { $0.d < $1.d }
+        if let n = near, settings.muted.contains(n.cam.id) {
+            // 之前被標成不準 → 直接恢復提醒
+            settings.muted.remove(n.cam.id)
+            _ = report(.missed, note: "恢復提醒：\(n.cam.address)")
+            return "已恢復提醒：\(n.cam.address)。之前被標為不準。"
+        }
+        if custom.items.contains(where: { now.timeIntervalSince($0.created) < 120 && Geo.distance(lat, lon, $0.lat, $0.lon) < 200 }) {
+            return "剛剛已經新增過這裡的照相機了。"
+        }
+        var item = CustomCamera(lat: rnd(lat, 6), lon: rnd(lon, 6), heading: heading.map { rnd($0, 0) },
+                                limit: near?.cam.limit ?? 0, created: now, road: "",
+                                trail: log.trailSnapshot().map { [$0[1], $0[2]] })
+        custom.add(item)
+        _ = report(.missed, note: "新增照相機" + (near.map { "（附近 \(Int($0.d)) 公尺有官方照相機：\($0.cam.address)）" } ?? ""))
+        log.write("custom_add", ["id": item.id.uuidString, "lat": item.lat, "lon": item.lon, "heading": item.heading ?? -1,
+                                 "limit": item.limit, "nearOfficial": near.map { camInfo($0.cam) } ?? [:]])
+        CustomStore.lookupRoad(lat: item.lat, lon: item.lon) { [weak self] road in
+            item.road = road
+            self?.custom.update(item)
+        }
+        return "已新增照相機，下次經過會提醒。停車後可以在設定查看或刪除。"
+    }
 
     func test(_ kind: AlertKind) {
         let dist: Double? = kind == .notice ? 1000 : (kind == .over ? 500 : nil)
@@ -278,6 +369,9 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         lastHeading = mv.heading
         rawKmh = mv.kmh
         kmh = calibrated(mv.kmh)
+        recent.append((t: loc.timestamp, lat: c.latitude, lon: c.longitude, heading: mv.heading, kmh: mv.kmh))
+        while let f = recent.first, loc.timestamp.timeIntervalSince(f.t) > 30 { recent.removeFirst() }
+        let cams = allCameras()
         let judgeKmh = settings.judgeCalibrated ? kmh : mv.kmh   // 超速判定用哪一個時速
         accuracy = loc.horizontalAccuracy
         log.addTrail(t: t, lat: c.latitude, lon: c.longitude, kmh: mv.kmh, heading: mv.heading, acc: loc.horizontalAccuracy)
@@ -291,7 +385,7 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         opts.secondDistance = settings.secondAlert > 0 ? Double(settings.secondAlert) : nil
         opts.range = max(1200, Double(settings.firstAlert) + 300)
         let pos = Position(lat: c.latitude, lon: c.longitude, heading: mv.heading, kmh: judgeKmh, accuracy: loc.horizontalAccuracy)
-        let res = tracker.update(pos, cams: store.cameras, opts: opts, now: loc.timestamp)
+        let res = tracker.update(pos, cams: cams, opts: opts, now: loc.timestamp)
         display = tracker.display
 
         for cam in res.newCameras {
@@ -318,17 +412,17 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         if settings.passSound, res.alert == nil, res.passed.contains(where: { $0.minD < 150 }) {
             player.play(.passed, limit: 0, voice: settings.voice, volume: Float(settings.volume), duck: false)
         }
-        logNearNoAlert(pos, now: loc.timestamp)
-        updatePower(loc)
+        logNearNoAlert(pos, cams: cams, now: loc.timestamp)
+        updatePower(loc, cams: cams)
         logBattery(force: false)
     }
 
     // MARK: 紀錄
 
     /// 身旁 60 公尺內有照相機、卻沒提醒過：記下判斷原因（找漏叫用）
-    private func logNearNoAlert(_ pos: Position, now: Date) {
+    private func logNearNoAlert(_ pos: Position, cams: [Camera], now: Date) {
         guard pos.kmh >= 8, powerMode == .high else { return }
-        for n in tracker.nearby(store.cameras, pos, radius: 60, dirFilter: settings.dirFilter) where !tracker.wasAlerted(n.cam.id) {
+        for n in tracker.nearby(cams, pos, radius: 60, dirFilter: settings.dirFilter) where !tracker.wasAlerted(n.cam.id) {
             if let t = nearLogged[n.cam.id], now.timeIntervalSince(t) < 300 { continue }
             nearLogged[n.cam.id] = now
             var f = posInfo(pos)
@@ -382,8 +476,8 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     // MARK: 省電
 
     /// 附近（依車速約 2 分鐘、至少 3 公里）沒有照相機時降低 GPS 精準度；停車 5 分鐘以上更省電
-    private func updatePower(_ loc: CLLocation) {
-        guard settings.powerSave, !store.cameras.isEmpty else { setMode(.high); return }
+    private func updatePower(_ loc: CLLocation, cams: [Camera]) {
+        guard settings.powerSave, !cams.isEmpty else { setMode(.high); return }
         let now = loc.timestamp
         if rawKmh < 3 { if slowSince == nil { slowSince = now } } else { slowSince = nil }
         if powerMode == .parked {
@@ -395,7 +489,7 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
             return
         }
         let need = max(3000, rawKmh / 3.6 * 120, Double(settings.firstAlert) + 1500)
-        let near = Tracker.nearestDistance(store.cameras, lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, within: need + 1000)
+        let near = Tracker.nearestDistance(cams, lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, within: need + 1000)
         if let n = near, n < need {
             setMode(.high)
         } else if near == nil {

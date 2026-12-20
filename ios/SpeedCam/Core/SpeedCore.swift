@@ -56,6 +56,13 @@ enum Geo {
         let d = abs(a - b).truncatingRemainder(dividingBy: 360)
         return d > 180 ? 360 - d : d
     }
+
+    /// 行車方向角度 → 「往北」「往東南」…
+    static func directionName(_ heading: Double) -> String {
+        let names = ["往北", "往東北", "往東", "往東南", "往南", "往西南", "往西", "往西北"]
+        let h = (heading.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        return names[Int((h + 22.5) / 45) % 8]
+    }
 }
 
 struct Position {

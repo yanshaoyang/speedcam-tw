@@ -79,15 +79,21 @@ final class TripLog {
     }
 
     /// 把最近 days 天的紀錄合成一個檔案（給分享面板用）
-    static func exportFile(days: Double = 14) -> URL? {
+    static func exportFile(days: Double = 14, extra: [String: Any] = [:]) -> URL? {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
         let cutoff = Date().addingTimeInterval(-days * 86400)
         let picked = files.filter { $0.pathExtension == "jsonl" }.filter {
             ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast) > cutoff
         }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard !picked.isEmpty else { return nil }
+        guard !picked.isEmpty || !extra.isEmpty else { return nil }
         var all = Data()
+        var snap = extra
+        snap["type"] = "snapshot"
+        if JSONSerialization.isValidJSONObject(snap), let d = try? JSONSerialization.data(withJSONObject: snap, options: [.sortedKeys]) {
+            all.append(d)
+            all.append(0x0A)
+        }
         for f in picked {
             all.append(contentsOf: Array("{\"type\":\"file\",\"name\":\"\(f.lastPathComponent)\"}\n".utf8))
             if let d = try? Data(contentsOf: f) { all.append(d) }
