@@ -97,7 +97,7 @@ struct ContentView: View {
                 Text(driver.accuracy < 0 ? "--" : "\(Int(driver.kmh.rounded()))")
                     .font(.system(size: 120, weight: .heavy, design: .rounded)).monospacedDigit()
                     .foregroundColor(driver.display?.over == true ? overColor : .white)
-                Text("km/h").font(.title3).foregroundColor(.gray)
+                Text(settings.calMode == 0 ? "km/h" : "km/h（已校正）").font(.title3).foregroundColor(.gray)
                 Text(driver.powerMode == .high ? gpsText : "\(gpsText) · \(driver.powerMode.label)")
                     .font(.footnote).foregroundColor(.gray)
             }
@@ -174,6 +174,50 @@ struct SettingsView: View {
                         Spacer()
                         Button("試聽：超速") { driver.test(.over) }.buttonStyle(.bordered)
                     }
+                }
+                Section {
+                    Picker("第一次提醒", selection: $settings.firstAlert) {
+                        Text("依車速自動").tag(0)
+                        Text("1.5 公里").tag(1500)
+                        Text("1 公里").tag(1000)
+                        Text("800 公尺").tag(800)
+                        Text("600 公尺").tag(600)
+                        Text("500 公尺").tag(500)
+                        Text("300 公尺").tag(300)
+                    }
+                    Picker("第二次提醒", selection: $settings.secondAlert) {
+                        Text("不提醒").tag(0)
+                        Text("500 公尺").tag(500)
+                        Text("300 公尺").tag(300)
+                        Text("200 公尺").tag(200)
+                    }
+                    Toggle("通過照相機時響一聲", isOn: $settings.passSound)
+                    Button("試聽：通過") { driver.test(.passed) }.buttonStyle(.bordered)
+                } header: {
+                    Text("提醒時機")
+                } footer: {
+                    Text("第二次提醒要比第一次近 100 公尺以上才會響。超速時每一段都用超速警告，150 公尺內還超速會再警告一次。語音模式會唸距離，例如「前方 1 公里測速，速限 100」。")
+                }
+                Section {
+                    Picker("校正方式", selection: $settings.calMode) {
+                        Text("不校正").tag(0)
+                        Text("加固定時速").tag(1)
+                        Text("加百分比").tag(2)
+                    }
+                    if settings.calMode != 0 {
+                        Stepper(value: $settings.calValue, in: -5...15) {
+                            Text(settings.calMode == 1 ? "加 \(settings.calValue) km/h" : "加 \(settings.calValue)%")
+                        }
+                        Toggle("超速判定用校正後的時速", isOn: $settings.judgeCalibrated)
+                    }
+                    if driver.running {
+                        Text("目前 GPS \(Int(driver.rawKmh.rounded())) km/h → 顯示 \(Int(driver.kmh.rounded())) km/h")
+                            .foregroundColor(.gray)
+                    }
+                } header: {
+                    Text("時速校正")
+                } footer: {
+                    Text("車上時速表通常比實際快一點。GPS 比時速表慢 4～5 km/h 時，選「加固定時速」加 5；如果是車速越快差越多，改用「加百分比」。請由乘客對照時速表調整。「超速判定用校正後的時速」開著：依畫面上的時速判斷超速（和時速表一致）；關掉：依 GPS 實際時速（和照相機量到的比較接近）。")
                 }
                 Section("判斷") {
                     Picker("超速判定", selection: $settings.margin) {

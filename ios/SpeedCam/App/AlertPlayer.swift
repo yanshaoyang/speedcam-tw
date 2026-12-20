@@ -9,6 +9,7 @@ final class AlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDel
     private var deactivateWork: DispatchWorkItem?
     private lazy var noticeSound = Tones.wav([(1318.5, 0.0, 0.45, 0.45), (1046.5, 0.25, 0.7, 0.45)], triangle: false)
     private lazy var overSound = Tones.wav((0..<6).map { i in (1480.0, Double(i / 3) * 0.9 + Double(i % 3) * 0.2, 0.14, 0.6) }, triangle: true)
+    private lazy var passedSound = Tones.wav([(784.0, 0.0, 0.18, 0.35), (1046.5, 0.14, 0.18, 0.35), (1568.0, 0.28, 0.35, 0.35)], triangle: false)
 
     override init() {
         super.init()
@@ -16,11 +17,19 @@ final class AlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDel
         synth.usesApplicationAudioSession = true
     }
 
-    func play(_ kind: AlertKind, limit: Int, voice: Bool, volume: Float, duck: Bool) {
+    /// distance：要唸的距離（公尺），nil 不唸
+    func play(_ kind: AlertKind, limit: Int, distance: Double? = nil, voice: Bool, volume: Float, duck: Bool) {
         activate(duck: duck)
         if voice {
             let lim = limit > 0 ? "速限\(limit)" : ""
-            let u = AVSpeechUtterance(string: kind == .over ? "超速，請減速，\(lim)" : "前方測速，\(lim)")
+            let ahead = distance.map { $0 >= 200 ? "前方\(AlertPlayer.distanceText($0))測速，" : "前方測速，" } ?? "前方測速，"
+            let text: String
+            switch kind {
+            case .over: text = "超速，請減速。\(ahead)\(lim)"
+            case .notice: text = "\(ahead)\(lim)"
+            case .passed: text = "已通過"
+            }
+            let u = AVSpeechUtterance(string: text)
             u.voice = AVSpeechSynthesisVoice(language: "zh-TW")
             u.volume = volume
             u.rate = 0.52
@@ -29,11 +38,26 @@ final class AlertPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDel
             synth.speak(u)
         } else {
             player?.stop()
-            player = try? AVAudioPlayer(data: kind == .over ? overSound : noticeSound)
+            let data: Data
+            switch kind {
+            case .over: data = overSound
+            case .notice: data = noticeSound
+            case .passed: data = passedSound
+            }
+            player = try? AVAudioPlayer(data: data)
             player?.volume = volume
             player?.delegate = self
             if player?.play() != true { scheduleDeactivate() }
         }
+    }
+
+    /// 950 公尺以上唸「1公里」「1.5公里」，以下唸到百公尺
+    static func distanceText(_ d: Double) -> String {
+        if d >= 950 {
+            let km = (d / 500).rounded() / 2
+            return km == km.rounded() ? "\(Int(km))公里" : "\(km)公里"
+        }
+        return "\(max(100, Int((d / 100).rounded()) * 100))公尺"
     }
 
     private func activate(duck: Bool) {

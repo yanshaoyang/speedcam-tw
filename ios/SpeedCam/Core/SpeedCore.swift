@@ -91,20 +91,30 @@ struct MotionEstimator {
     }
 }
 
-enum AlertKind: String { case notice, over }
+enum AlertKind: String { case notice, over, passed }
 
 struct TrackerOptions {
     var dirFilter = true
     var margin = 0.0
     var softUnder = true    // 沒超速時也輕輕提醒
     var range = 1200.0
+    var firstDistance: Double?    // 第一次提醒距離（公尺）；nil = 依車速自動（時速 × 8，300～1000）
+    var secondDistance: Double?   // 第二次提醒距離；nil = 不提醒第二次
+
+    /// 這次要提醒的距離（遠到近）
+    func stageDistances(kmh: Double) -> [Double] {
+        let first = firstDistance ?? Tracker.alertDistance(kmh)
+        var out = [first]
+        if let s = secondDistance, s <= first - 100 { out.append(s) }
+        return out
+    }
 }
 
 /// 決定什麼時候提醒。1.1 版起同時追蹤多支照相機：旁邊誤判的照相機不會把真正那支的確認次數歸零。
 final class Tracker {
     struct Display { let camera: Camera; let distance: Double; let over: Bool }
     struct Eval { let d: Double; let along: Double; let cross: Double; let ahead: Bool; let dirOk: Bool; let dirDiff: Double? }
-    struct Event { let kind: AlertKind; let camera: Camera; let eval: Eval }
+    struct Event { let kind: AlertKind; let camera: Camera; let eval: Eval; let distance: Double }  // distance：唸給使用者聽的距離
     struct Result {
         var alert: Event?
         var newCameras: [Camera] = []
@@ -122,6 +132,7 @@ final class Tracker {
         var minD: Double
         var miss = 0
         var overAlerted = false
+        var finalDone = false   // 150 公尺內還超速的最後警告
     }
     private var tracks: [String: Track] = [:]
     private var passed: [String: Date] = [:]
@@ -239,22 +250,27 @@ final class Tracker {
         }
 
         var alerts: [Event] = []
+        let stages = opts.stageDistances(kmh: pos.kmh)
         for id in seen {   // 近到遠
             guard var t = tracks[id] else { continue }
             let over = Tracker.isOver(pos.kmh, t.cam.limit, opts.margin)
-            if t.stage == 0 && t.hits >= 2 && t.e.d <= Tracker.alertDistance(pos.kmh) {
-                t.stage = 1
-                result.newCameras.append(t.cam)
+            if t.hits >= 2 && t.stage < stages.count && t.e.d <= stages[t.stage] {
+                // 多段提醒（例如 1 公里、500 公尺）：一開始就在較近的距離時，直接跳到那一段
+                if t.stage == 0 { result.newCameras.append(t.cam) }
+                while t.stage + 1 < stages.count && t.e.d <= stages[t.stage + 1] { t.stage += 1 }
+                let nominal = stages[t.stage]
+                t.stage += 1
                 if over {
-                    alerts.append(Event(kind: .over, camera: t.cam, eval: t.e))
+                    alerts.append(Event(kind: .over, camera: t.cam, eval: t.e, distance: nominal))
                     t.overAlerted = true
                 } else if opts.softUnder {
-                    alerts.append(Event(kind: .notice, camera: t.cam, eval: t.e))
+                    alerts.append(Event(kind: .notice, camera: t.cam, eval: t.e, distance: nominal))
                 }
-            } else if t.stage >= 1 && over && t.e.d > 40 && (!t.overAlerted || (t.stage == 1 && t.e.d <= 150)) {
-                if t.e.d <= 150 { t.stage = 2 }
+            } else if t.stage >= 1 && over && t.e.d > 40 && (!t.overAlerted || (!t.finalDone && t.e.d <= 150)) {
+                // 兩段之間才開始超速，或 150 公尺內還超速：補一次超速警告
+                if t.e.d <= 150 { t.finalDone = true }
                 t.overAlerted = true
-                alerts.append(Event(kind: .over, camera: t.cam, eval: t.e))
+                alerts.append(Event(kind: .over, camera: t.cam, eval: t.e, distance: t.e.d))
             }
             tracks[id] = t
         }

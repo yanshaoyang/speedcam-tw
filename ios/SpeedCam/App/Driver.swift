@@ -29,12 +29,22 @@ final class AppSettings: ObservableObject {
     @Published var volume: Double { didSet { d.set(volume, forKey: "volume") } }
     @Published var keepScreenOn: Bool { didSet { d.set(keepScreenOn, forKey: "keepScreenOn") } }
     @Published var powerSave: Bool { didSet { d.set(powerSave, forKey: "powerSave") } }
+    // 時速校正：0 不校正、1 加固定時速、2 加百分比
+    @Published var calMode: Int { didSet { d.set(calMode, forKey: "calMode") } }
+    @Published var calValue: Int { didSet { d.set(calValue, forKey: "calValue") } }
+    @Published var judgeCalibrated: Bool { didSet { d.set(judgeCalibrated, forKey: "judgeCalibrated") } }
+    // 提醒時機：第一次（公尺，0 = 依車速自動）、第二次（0 = 不提醒）、通過時響一聲
+    @Published var firstAlert: Int { didSet { d.set(firstAlert, forKey: "firstAlert") } }
+    @Published var secondAlert: Int { didSet { d.set(secondAlert, forKey: "secondAlert") } }
+    @Published var passSound: Bool { didSet { d.set(passSound, forKey: "passSound") } }
     @Published var muted: Set<String> { didSet { d.set(Array(muted), forKey: "muted") } }
 
     init() {
         let d = UserDefaults.standard  // init 裡先用區域變數，避免存取尚未初始化的 self
         d.register(defaults: ["voice": false, "softUnder": true, "duckOnOver": true, "margin": 0,
-                              "dirFilter": true, "volume": 0.8, "keepScreenOn": false, "powerSave": true])
+                              "dirFilter": true, "volume": 0.8, "keepScreenOn": false, "powerSave": true,
+                              "calMode": 0, "calValue": 5, "judgeCalibrated": true,
+                              "firstAlert": 1000, "secondAlert": 500, "passSound": true])
         voice = d.bool(forKey: "voice")
         softUnder = d.bool(forKey: "softUnder")
         duckOnOver = d.bool(forKey: "duckOnOver")
@@ -43,6 +53,12 @@ final class AppSettings: ObservableObject {
         volume = d.double(forKey: "volume")
         keepScreenOn = d.bool(forKey: "keepScreenOn")
         powerSave = d.bool(forKey: "powerSave")
+        calMode = d.integer(forKey: "calMode")
+        calValue = d.integer(forKey: "calValue")
+        judgeCalibrated = d.bool(forKey: "judgeCalibrated")
+        firstAlert = d.integer(forKey: "firstAlert")
+        secondAlert = d.integer(forKey: "secondAlert")
+        passSound = d.bool(forKey: "passSound")
         muted = Set(d.stringArray(forKey: "muted") ?? [])
     }
 }
@@ -88,7 +104,8 @@ enum PowerMode: String {
 /// GPS（背景也持續）＋判斷＋提醒＋紀錄＋省電
 final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var running = false
-    @Published private(set) var kmh: Double = 0
+    @Published private(set) var kmh: Double = 0        // 畫面顯示（校正後）
+    @Published private(set) var rawKmh: Double = 0     // GPS 原始時速
     @Published private(set) var accuracy: Double = -1
     @Published private(set) var display: Tracker.Display?
     @Published private(set) var authDenied = false
@@ -164,7 +181,9 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
                    "cams": store.cameras.count, "dataChanged": store.changed,
                    "settings": ["voice": settings.voice, "softUnder": settings.softUnder, "margin": settings.margin,
                                 "dirFilter": settings.dirFilter, "powerSave": settings.powerSave,
-                                "muted": settings.muted.count] as [String: Any]])
+                                "muted": settings.muted.count, "calMode": settings.calMode, "calValue": settings.calValue,
+                                "judgeCalibrated": settings.judgeCalibrated, "firstAlert": settings.firstAlert,
+                                "secondAlert": settings.secondAlert, "passSound": settings.passSound] as [String: Any]])
         logBattery(force: true)
     }
 
@@ -187,8 +206,19 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     func mute(_ cam: Camera) { settings.muted.insert(cam.id) }
 
     func test(_ kind: AlertKind) {
-        player.play(kind, limit: 60, voice: settings.voice, volume: Float(settings.volume),
+        let dist: Double? = kind == .notice ? 1000 : (kind == .over ? 500 : nil)
+        player.play(kind, limit: 60, distance: dist, voice: settings.voice, volume: Float(settings.volume),
                     duck: kind == .over && settings.duckOnOver)
+    }
+
+    /// GPS 時速 → 和車上時速表一致的時速（設定的校正；低速不校正）
+    func calibrated(_ raw: Double) -> Double {
+        guard raw >= 5 else { return raw }
+        switch settings.calMode {
+        case 1: return max(0, raw + Double(settings.calValue))
+        case 2: return max(0, raw * (1 + Double(settings.calValue) / 100))
+        default: return raw
+        }
     }
 
     // MARK: 語音回報（Siri）
@@ -246,7 +276,9 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         let mv = motion.feed(lat: c.latitude, lon: c.longitude, t: t, speed: loc.speed, course: loc.course)
         lastLocation = loc
         lastHeading = mv.heading
-        kmh = mv.kmh
+        rawKmh = mv.kmh
+        kmh = calibrated(mv.kmh)
+        let judgeKmh = settings.judgeCalibrated ? kmh : mv.kmh   // 超速判定用哪一個時速
         accuracy = loc.horizontalAccuracy
         log.addTrail(t: t, lat: c.latitude, lon: c.longitude, kmh: mv.kmh, heading: mv.heading, acc: loc.horizontalAccuracy)
 
@@ -255,7 +287,10 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         opts.dirFilter = settings.dirFilter
         opts.margin = Double(settings.margin)
         opts.softUnder = settings.softUnder
-        let pos = Position(lat: c.latitude, lon: c.longitude, heading: mv.heading, kmh: mv.kmh, accuracy: loc.horizontalAccuracy)
+        opts.firstDistance = settings.firstAlert > 0 ? Double(settings.firstAlert) : nil
+        opts.secondDistance = settings.secondAlert > 0 ? Double(settings.secondAlert) : nil
+        opts.range = max(1200, Double(settings.firstAlert) + 300)
+        let pos = Position(lat: c.latitude, lon: c.longitude, heading: mv.heading, kmh: judgeKmh, accuracy: loc.horizontalAccuracy)
         let res = tracker.update(pos, cams: store.cameras, opts: opts, now: loc.timestamp)
         display = tracker.display
 
@@ -266,16 +301,22 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
         if !res.newCameras.isEmpty { save(history, "history") }
         if let ev = res.alert {
             tripAlerts += 1
-            player.play(ev.kind, limit: ev.camera.limit, voice: settings.voice, volume: Float(settings.volume),
-                        duck: ev.kind == .over && settings.duckOnOver)
+            player.play(ev.kind, limit: ev.camera.limit, distance: ev.distance, voice: settings.voice,
+                        volume: Float(settings.volume), duck: ev.kind == .over && settings.duckOnOver)
             var f = posInfo(pos)
             f["kind"] = ev.kind.rawValue
+            f["say"] = rnd(ev.distance, 0)
+            f["rawKmh"] = rnd(mv.kmh, 0)
             f["cam"] = camInfo(ev.camera)
             f["eval"] = evalInfo(ev.eval)
             log.write("alert", f)
         }
         for p in res.passed {
             log.write("passed", ["cam": camInfo(p.camera), "minD": rnd(p.minD, 0)])
+        }
+        // 通過照相機時響一聲（同一時間有其他提醒時讓提醒優先）
+        if settings.passSound, res.alert == nil, res.passed.contains(where: { $0.minD < 150 }) {
+            player.play(.passed, limit: 0, voice: settings.voice, volume: Float(settings.volume), duck: false)
         }
         logNearNoAlert(pos, now: loc.timestamp)
         updatePower(loc)
@@ -344,16 +385,16 @@ final class Driver: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func updatePower(_ loc: CLLocation) {
         guard settings.powerSave, !store.cameras.isEmpty else { setMode(.high); return }
         let now = loc.timestamp
-        if kmh < 3 { if slowSince == nil { slowSince = now } } else { slowSince = nil }
+        if rawKmh < 3 { if slowSince == nil { slowSince = now } } else { slowSince = nil }
         if powerMode == .parked {
             let moved = parkedAt.map { loc.distance(from: $0) > 150 } ?? true
-            if kmh <= 10 && !moved { return }
+            if rawKmh <= 10 && !moved { return }
         } else if let s = slowSince, now.timeIntervalSince(s) > 300 {
             parkedAt = loc
             setMode(.parked)
             return
         }
-        let need = max(3000, kmh / 3.6 * 120)
+        let need = max(3000, rawKmh / 3.6 * 120, Double(settings.firstAlert) + 1500)
         let near = Tracker.nearestDistance(store.cameras, lat: loc.coordinate.latitude, lon: loc.coordinate.longitude, within: need + 1000)
         if let n = near, n < need {
             setMode(.high)

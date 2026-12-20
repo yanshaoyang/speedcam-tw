@@ -91,5 +91,30 @@ check(alerts2.contains("真的"), "時有時無的誤判點不影響真的照相
 check(abs((Tracker.nearestDistance(cams, lat: 25.0, lon: 121.5, within: 5000) ?? 0) - 1000) < 2, "最近照相機 1000 公尺")
 check(Tracker.nearestDistance(cams, lat: 25.0, lon: 121.5, within: 500) == nil, "500 公尺內沒有")
 
+// 7. 多段提醒（1.2）：1 公里、500 公尺各一次，通過時回報
+func runStages(kmh: Double, start: Double = 0) -> [String] {
+    var o = TrackerOptions(); o.firstDistance = 1000; o.secondDistance = 500; o.range = 1300
+    let tk = Tracker()
+    let c = cam(N(3000), 121.5, 110, 0, "國道")
+    var mm = start, ss = 3_000_000.0, ev: [String] = []
+    while mm < 3200 {
+        let res = tk.update(Position(lat: N(mm), lon: 121.5, heading: 0, kmh: kmh, accuracy: 8), cams: [c], opts: o,
+                            now: Date(timeIntervalSince1970: ss))
+        if let a = res.alert { ev.append("\(a.kind.rawValue)@\(a.distance <= 150 ? "near" : String(Int(a.distance)))") }
+        if !res.passed.isEmpty { ev.append("passed") }
+        mm += kmh / 3.6; ss += 1
+    }
+    return ev
+}
+let underEv = runStages(kmh: 100)
+check(underEv == ["notice@1000", "notice@500", "passed"], "守速：1 公里、500 公尺、通過：\(underEv)")
+let overEv = runStages(kmh: 120)
+check(overEv == ["over@1000", "over@500", "over@near", "passed"], "超速：1 公里、500 公尺、150 公尺內、通過：\(overEv)")
+let lateEv = runStages(kmh: 100, start: 2600)
+check(lateEv == ["notice@500", "passed"], "一開始就在 500 公尺內，只提醒一次：\(lateEv)")
+var autoOpts = TrackerOptions(); autoOpts.secondDistance = 500
+check(autoOpts.stageDistances(kmh: 50) == [400], "自動距離 400 公尺時，第二段 500 公尺不成立")
+check(AlertKind.passed.rawValue == "passed", "通過事件")
+
 print(failures == 0 ? "邏輯測試全部通過" : "邏輯測試失敗 \(failures) 項")
 exit(failures == 0 ? 0 : 1)
